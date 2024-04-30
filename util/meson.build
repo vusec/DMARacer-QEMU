@@ -85,6 +85,9 @@ if have_block or have_ga
   util_ss.add(files(f'coroutine-@coroutine_backend@.c'))
   util_ss.add(files('thread-pool.c', 'qemu-timer.c'))
   util_ss.add(files('qemu-sockets.c'))
+
+  # QEMU fuzzing files.
+  util_ss.add(files('fuzz/fuzz.c'))
 endif
 if have_block
   util_ss.add(files('aio-wait.c'))

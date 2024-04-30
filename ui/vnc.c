@@ -56,6 +56,8 @@
 #include "io/dns-resolver.h"
 #include "monitor/monitor.h"
 
+#include "qemu_fuzz.h"
+
 #define VNC_REFRESH_INTERVAL_BASE GUI_REFRESH_INTERVAL_DEFAULT
 #define VNC_REFRESH_INTERVAL_INC  50
 #define VNC_REFRESH_INTERVAL_MAX  GUI_REFRESH_INTERVAL_IDLE
@@ -64,6 +66,191 @@ static const struct timeval VNC_REFRESH_LOSSY = { 2, 0 };
 
 #include "vnc_keysym.h"
 #include "crypto/cipher.h"
+
+/*======================================================
+QEMU fuzzing logic
+========================================================*/
+
+static size_t fuzz_inputs_generated = 0;
+static VncDisplay *fuzz_vnc_display = 0;
+static VncDisplay *last_fuzz_vnc_display = 0;
+static unsigned fuzz_report_every_n_events = 1000;
+
+static int randomKeyList[] = {
+ Q_KEY_CODE_0,
+ Q_KEY_CODE_1,
+ Q_KEY_CODE_2,
+ Q_KEY_CODE_3,
+ Q_KEY_CODE_4,
+ Q_KEY_CODE_5,
+ Q_KEY_CODE_6,
+ Q_KEY_CODE_7,
+ Q_KEY_CODE_8,
+ Q_KEY_CODE_9,
+ Q_KEY_CODE_A,
+ Q_KEY_CODE_APOSTROPHE,
+ Q_KEY_CODE_B,
+ Q_KEY_CODE_BACKSLASH,
+ Q_KEY_CODE_BACKSPACE,
+ Q_KEY_CODE_BRACKET_LEFT,
+ Q_KEY_CODE_BRACKET_RIGHT,
+ Q_KEY_CODE_C,
+ Q_KEY_CODE_CAPS_LOCK,
+ Q_KEY_CODE_COMMA,
+ Q_KEY_CODE_D,
+ Q_KEY_CODE_DELETE,
+ Q_KEY_CODE_DOT,
+ Q_KEY_CODE_DOWN,
+ Q_KEY_CODE_E,
+ Q_KEY_CODE_END,
+ Q_KEY_CODE_EQUAL,
+ Q_KEY_CODE_ESC,
+ Q_KEY_CODE_F,
+ Q_KEY_CODE_F1,
+ Q_KEY_CODE_F10,
+ Q_KEY_CODE_F11,
+ Q_KEY_CODE_F12,
+ Q_KEY_CODE_F2,
+ Q_KEY_CODE_F3,
+ Q_KEY_CODE_F4,
+ Q_KEY_CODE_F5,
+ Q_KEY_CODE_F6,
+ Q_KEY_CODE_F7,
+ Q_KEY_CODE_F8,
+ Q_KEY_CODE_F9,
+ Q_KEY_CODE_G,
+ Q_KEY_CODE_GRAVE_ACCENT,
+ Q_KEY_CODE_H,
+ Q_KEY_CODE_HENKAN,
+ Q_KEY_CODE_HOME,
+ Q_KEY_CODE_I,
+ Q_KEY_CODE_INSERT,
+ Q_KEY_CODE_J,
+ Q_KEY_CODE_K,
+ Q_KEY_CODE_KP_0,
+ Q_KEY_CODE_KP_1,
+ Q_KEY_CODE_KP_2,
+ Q_KEY_CODE_KP_3,
+ Q_KEY_CODE_KP_4,
+ Q_KEY_CODE_KP_5,
+ Q_KEY_CODE_KP_6,
+ Q_KEY_CODE_KP_7,
+ Q_KEY_CODE_KP_8,
+ Q_KEY_CODE_KP_9,
+ Q_KEY_CODE_KP_ADD,
+ Q_KEY_CODE_KP_COMMA,
+ Q_KEY_CODE_KP_DECIMAL,
+ Q_KEY_CODE_KP_DIVIDE,
+ Q_KEY_CODE_KP_ENTER,
+ Q_KEY_CODE_KP_EQUALS,
+ Q_KEY_CODE_KP_MULTIPLY,
+ Q_KEY_CODE_KP_SUBTRACT,
+ Q_KEY_CODE_L,
+ Q_KEY_CODE_LEFT,
+ Q_KEY_CODE_M,
+ Q_KEY_CODE_MINUS,
+ Q_KEY_CODE_MUHENKAN,
+ Q_KEY_CODE_N,
+ Q_KEY_CODE_NUM_LOCK,
+ Q_KEY_CODE_O,
+ Q_KEY_CODE_P,
+ Q_KEY_CODE_PAUSE,
+ Q_KEY_CODE_PGDN,
+ Q_KEY_CODE_PGUP,
+ Q_KEY_CODE_PRINT,
+ Q_KEY_CODE_Q,
+ Q_KEY_CODE_R,
+ Q_KEY_CODE_RET,
+ Q_KEY_CODE_RIGHT,
+ Q_KEY_CODE_RO,
+ Q_KEY_CODE_S,
+ Q_KEY_CODE_SCROLL_LOCK,
+ Q_KEY_CODE_SEMICOLON,
+ Q_KEY_CODE_SLASH,
+ Q_KEY_CODE_SPC,
+ Q_KEY_CODE_T,
+ Q_KEY_CODE_TAB,
+ Q_KEY_CODE_U,
+ Q_KEY_CODE_UP,
+ Q_KEY_CODE_V,
+ Q_KEY_CODE_W,
+ Q_KEY_CODE_X,
+ Q_KEY_CODE_Y,
+ Q_KEY_CODE_YEN,
+ Q_KEY_CODE_Z,
+};
+static int randomButtonList[] = {
+INPUT_BUTTON_EXTRA,
+INPUT_BUTTON_LEFT,
+INPUT_BUTTON_MIDDLE,
+INPUT_BUTTON_RIGHT,
+INPUT_BUTTON_SIDE,
+INPUT_BUTTON_TOUCH,
+INPUT_BUTTON_WHEEL_DOWN,
+INPUT_BUTTON_WHEEL_UP,
+INPUT_BUTTON_TOUCH,
+};
+
+void qemu_fuzz_generate_random_input_event(void);
+void qemu_fuzz_generate_random_input_event(void) {
+    if (!fuzz_vnc_display)
+        return;
+
+    if (last_fuzz_vnc_display != fuzz_vnc_display) {
+        qemu_fuzzer_log("Started fuzzing inputs via QEMU\n");
+        last_fuzz_vnc_display = fuzz_vnc_display;
+    }
+
+    QemuConsole *con = fuzz_vnc_display->dcl.con;
+    switch(qemu_fuzzer_rand_int_between(0, 5)) {
+    case 0: {
+        int keyCodeIndex = qemu_fuzzer_rand_int_between(0, sizeof(randomKeyList)/sizeof(int));
+        int keyCode = randomKeyList[keyCodeIndex];
+        qkbd_state_key_event(fuzz_vnc_display->kbd, keyCode, true);
+        qkbd_state_key_event(fuzz_vnc_display->kbd, keyCode, false);
+        break;
+    }
+    case 2: {
+        int max_move = 1000;
+        int dx = qemu_fuzzer_rand_int_between(-max_move, max_move);
+        int dy = qemu_fuzzer_rand_int_between(-max_move, max_move);
+        qemu_input_queue_rel(con, INPUT_AXIS_X, dx);
+        qemu_input_queue_rel(con, INPUT_AXIS_Y, dy);
+        break;
+    }
+    case 3: {
+        int btnIndex = qemu_fuzzer_rand_int_between(0, sizeof(randomButtonList)/sizeof(int));
+        int btn = randomButtonList[btnIndex];
+        qemu_input_queue_btn(con, btn, qemu_fuzzer_rand_int_between(0, 2));
+        break;
+    }
+    case 4: {
+        int max_move = 1000;
+        int dx = qemu_fuzzer_rand_int_between(-max_move, max_move);
+        int dy = qemu_fuzzer_rand_int_between(-max_move, max_move);
+
+        qemu_input_queue_mtt_abs(con,
+                                INPUT_AXIS_X, dx,
+                                0, 1, 1, 0);
+        qemu_input_queue_mtt_abs(con,
+                                INPUT_AXIS_Y, dy,
+                                0, 1, 1, 0);
+        break;
+    }
+    default:
+        return;
+    }
+    qemu_input_event_sync();
+    fuzz_inputs_generated += 1;
+    if (fuzz_inputs_generated % fuzz_report_every_n_events == 0) {
+        qemu_fuzzer_log("VNC fuzzer generated %d events so far.\n", (int)fuzz_inputs_generated);
+    }
+}
+
+/*======================================================
+QEMU fuzzing logic END
+========================================================*/
+
 
 static QTAILQ_HEAD(, VncDisplay) vnc_displays =
     QTAILQ_HEAD_INITIALIZER(vnc_displays);
@@ -1295,6 +1482,12 @@ static void vnc_disconnect_start(VncState *vs)
 {
     if (vs->disconnecting) {
         return;
+    }
+    /* Remove the old display if we're disconnecting. */
+    if (fuzz_vnc_display == vs->vd) {
+        qemu_fuzzer_log("Stopped fuzzing inputs (generated %d inputs)\n", (int)fuzz_inputs_generated);
+        fuzz_vnc_display = 0;
+        last_fuzz_vnc_display = 0;
     }
     trace_vnc_client_disconnect_start(vs, vs->ioc);
     vnc_set_share_mode(vs, VNC_SHARE_MODE_DISCONNECTED);
@@ -3255,6 +3448,8 @@ static void vnc_connect(VncDisplay *vd, QIOChannelSocket *sioc,
     vs->ioc = QIO_CHANNEL(sioc);
     object_ref(OBJECT(vs->ioc));
     vs->vd = vd;
+
+    fuzz_vnc_display = vd;
 
     buffer_init(&vs->input,          "vnc-input/%p", sioc);
     buffer_init(&vs->output,         "vnc-output/%p", sioc);

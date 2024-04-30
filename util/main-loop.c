@@ -35,6 +35,8 @@
 #include "qemu/queue.h"
 #include "qom/object.h"
 
+#include "qemu_fuzz.h"
+
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
@@ -286,6 +288,8 @@ static void glib_pollfds_poll(void)
     if (g_main_context_check(context, max_priority, pfds, glib_n_poll_fds)) {
         g_main_context_dispatch(context);
     }
+
+    qemu_fuzzer_callback();
 }
 
 #define MAX_MAIN_LOOP_SPIN (1000)
